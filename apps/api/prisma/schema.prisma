@@ -1,0 +1,65 @@
+// Relational data lives in PostgreSQL: users, saved strategies and their legs.
+// Option chain snapshots and computed results live in MongoDB (see src/chains, src/analysis).
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id           String     @id @default(uuid()) @db.Uuid
+  email        String     @unique
+  passwordHash String     @map("password_hash")
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  strategies   Strategy[]
+
+  @@map("users")
+}
+
+model Strategy {
+  id        String        @id @default(uuid()) @db.Uuid
+  userId    String        @map("user_id") @db.Uuid
+  name      String        @db.VarChar(100)
+  /// MongoDB ObjectId of the option chain snapshot the legs were priced from.
+  chainId   String        @map("chain_id") @db.VarChar(24)
+  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  legs      StrategyLeg[]
+
+  @@index([userId, createdAt])
+  @@map("strategies")
+}
+
+enum Side {
+  BUY
+  SELL
+}
+
+enum OptionType {
+  CE
+  PE
+}
+
+model StrategyLeg {
+  id         String     @id @default(uuid()) @db.Uuid
+  strategyId String     @map("strategy_id") @db.Uuid
+  /// Order of the leg in the builder (0-3).
+  position   Int        @db.SmallInt
+  side       Side
+  type       OptionType
+  /// Strikes and premiums are exact decimals in the database, never floats.
+  strike     Decimal    @db.Decimal(12, 2)
+  lots       Int
+  /// Premium per unit at the time the strategy was built (the chain's LTP).
+  premium    Decimal    @db.Decimal(12, 2)
+  strategy   Strategy   @relation(fields: [strategyId], references: [id], onDelete: Cascade)
+
+  @@unique([strategyId, position])
+  @@map("strategy_legs")
+}

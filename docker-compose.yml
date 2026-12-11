@@ -1,0 +1,68 @@
+# docker compose up  → web on http://localhost:3000, API on http://localhost:4000
+# Works with no .env file: every setting has a safe local default below.
+# Copy .env.example to .env to set GEMINI_API_KEY / EXPLAIN_PROVIDER=gemini.
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: optionlens
+      POSTGRES_PASSWORD: optionlens
+      POSTGRES_DB: optionlens
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U optionlens -d optionlens']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  mongo:
+    image: mongo:8
+    volumes:
+      - mongodata:/data/db
+    healthcheck:
+      test: ['CMD', 'mongosh', '--quiet', '--eval', "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+    environment:
+      PORT: 4000
+      DATABASE_URL: postgresql://optionlens:optionlens@postgres:5432/optionlens?schema=public
+      MONGODB_URI: mongodb://mongo:27017/optionlens
+      JWT_SECRET: ${JWT_SECRET:-local-docker-secret-change-me-in-production}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-1d}
+      RISK_FREE_RATE: ${RISK_FREE_RATE:-0.065}
+      EXPLAIN_PROVIDER: ${EXPLAIN_PROVIDER:-mock}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
+    ports:
+      - '4000:4000'
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      API_URL: http://api:4000
+      # Local compose serves plain http, so the session cookie must not be Secure-only.
+      COOKIE_SECURE: 'false'
+    ports:
+      - '3000:3000'
+
+volumes:
+  pgdata:
+  mongodata:
